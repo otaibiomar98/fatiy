@@ -417,11 +417,12 @@ function boot(DATA){
 const ORIGINAL = JSON.stringify(DATA);
 let S = JSON.parse(ORIGINAL);
 let ORIG = ORIGINAL;
+/* One-time wording fix: gifts are now chosen by the supervisor */
+(S.site && S.site.programs || []).forEach(p=>{ if (p.d === "كل ٤٠ نقطة = هدية") p.d = "التنافس العام والهدايا لمن يستحق"; });
 let editing = false, dirty = false, saving = false;
 const IMG = {};
 
 /* ---------- Static content ---------- */
-const GOAL = 40;
 const CATS = [
   {k:"move",  label:"فقرة حركية",    c:"--c-move"},
   {k:"early", label:"حضور مبكر",     c:"--c-early"},
@@ -492,9 +493,8 @@ const pickDaily = (arr, salt=0) => arr[(dayNo + salt) % arr.length];
 /* ---------- Points logic ---------- */
 const catsOf = m => m.cats || {};
 const total = m => CATS.reduce((s,c)=>s+(Number(catsOf(m)[c.k])||0),0);
-const giftsEarned = m => Math.floor(total(m)/GOAL);
-const giftsGiven = m => Math.min(Number(m.giftsGiven)||0, giftsEarned(m));
-const giftState = m => giftsEarned(m)===0 ? "none" : (giftsGiven(m) < giftsEarned(m) ? "due" : "done");
+const giftsGiven = m => Number(m.giftsGiven)||0;
+const giftState = m => m.giftDue ? "due" : (giftsGiven(m) > 0 ? "done" : "none");
 function ranked(){ return members().sort((a,b)=>total(b)-total(a) || (a.order||0)-(b.order||0)); }
 const hex = (r,cx=20,cy=20)=>{let p=[];for(let i=0;i<6;i++){const a=Math.PI/3*i-Math.PI/2;p.push((cx+r*Math.cos(a)).toFixed(1)+","+(cy+r*Math.sin(a)).toFixed(1))}return p.join(" ")};
 const shield = (col, inner)=>`<svg viewBox="0 0 40 40" aria-hidden="true"><polygon points="${hex(18)}" fill="var(${col})"/><polygon points="${hex(14.5)}" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.2"/>${inner}</svg>`;
@@ -511,7 +511,7 @@ const ICON = {
   medal: `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M13 3h6l3 10h-6zM27 3h-6l-3 10h6z" fill="#F2C14E" opacity=".7"/><circle cx="20" cy="25" r="11" fill="#F2C14E"/><path d="M20 18.5l2 4.1 4.5.6-3.3 3.1.8 4.5-4-2.2-4 2.2.8-4.5-3.3-3.1 4.5-.6z" fill="#7A5A08"/></svg>`
 };
 const BADGE_DEFS = [
-  {id:"crown", t:"المتصدّر", d:"صاحب أعلى رصيد"},{id:"star", t:"النجم الذهبي", d:"وصل إلى ٤٠ نقطة"},
+  {id:"crown", t:"المتصدّر", d:"صاحب أعلى رصيد"},
   {id:"all", t:"متعدد المواهب", d:"٣ نقاط أو أكثر في كل الفقرات"},{id:"move", t:"بطل الحركة", d:"١٠ نقاط في الفقرة الحركية"},
   {id:"early", t:"السبّاق", d:"١٠ نقاط في الحضور المبكر"},{id:"init", t:"صاحب المبادرة", d:"١٠ نقاط في المبادرة"},
   {id:"task", t:"المُنجِز", d:"١٠ نقاط في تطبيق التكليف"},{id:"cult", t:"المثقف", d:"١٠ نقاط في المشاركة الثقافية"},
@@ -519,7 +519,6 @@ const BADGE_DEFS = [
 function badgesOf(m, max){
   const c = catsOf(m), out = [];
   if (max>0 && total(m)===max) out.push("crown");
-  if (total(m)>=GOAL) out.push("star");
   if (CATS.every(k=>(Number(c[k.k])||0)>=3)) out.push("all");
   CATS.forEach(k=>{ if((Number(c[k.k])||0)>=10) out.push(k.k); });
   return out;
@@ -527,7 +526,8 @@ function badgesOf(m, max){
 function ring(pct){ const r=48, C=2*Math.PI*r; return `<svg class="ring" viewBox="0 0 104 104" aria-hidden="true"><circle class="bgc" cx="52" cy="52" r="${r}"/><circle class="fg" cx="52" cy="52" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg>`; }
 
 /* ---------- Khawater logic ---------- */
-const kScore = k => (k.scores||[]).reduce((s,v)=>s+(Number(v)||0),0);
+const kScore = k => (typeof k.score==="number") ? k.score : (k.scores||[]).reduce((s,v)=>s+(Number(v)||0),0);
+const parseScore = s => { const n = parseFloat(String(s||"").replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[٫,]/g,".").trim()); return isNaN(n) ? null : Math.round(n*100)/100; };
 function kRanking(){
   const by = {};
   (S.khawater||[]).forEach(k=>{ if(!S.members[k.m]) return; (by[k.m] ||= []).push(kScore(k)); });
@@ -570,7 +570,9 @@ function vHome(){
   const collage = ms.filter(m=>safeImg(m.photo)).slice(0,14).map(m=>`<div style="background-image:url('${safeImg(m.photo)}')"></div>`).join("");
   const rk = ranked(); const topP = rk[0] && total(rk[0])>0 ? rk[0] : null;
   const kr = kRanking(); const topK = kr[0] || null;
-  const ch = pickDaily(DAILY.challenge), q = pickDaily(DAILY.question, 3), sk = pickDaily(DAILY.skill, 1), w = pickDaily(DAILY.word, 2);
+  if (editing && !S.today) S.today = {t:"", d:""};
+  const own = S.today && S.today.t;
+  const ch = own ? [S.today.t, S.today.d||""] : pickDaily(DAILY.challenge), q = pickDaily(DAILY.question, 3), sk = pickDaily(DAILY.skill, 1), w = pickDaily(DAILY.word, 2);
   return `
   <div class="hero">
     <div class="bg">${hp?`<img src="${hp}" alt="صورة شباب المجموعة">`:`<div class="collage">${collage}</div>`}</div>
@@ -595,9 +597,9 @@ function vHome(){
   </div>
 
   <div>
-    ${secH("زاد اليوم", "يتجدد تلقائياً كل يوم · " + new Date().toLocaleDateString("ar-EG",{weekday:"long",day:"numeric",month:"long"}))}
+    ${secH("زاد اليوم", "زاد يتجدد · " + new Date().toLocaleDateString("ar-EG",{weekday:"long",day:"numeric",month:"long"}))}
     <div class="daily" style="margin-top:12px">
-      <div class="dcard" style="--k:var(--rust)"><span class="k">تحدّي اليوم</span><h3>${esc(ch[0])}</h3><p>${esc(ch[1])}</p></div>
+      <div class="dcard" style="--k:var(--rust)"><span class="k">تحدّي اليوم</span>${editing?`<h3>${T("today.t",{ph:"اكتب تحدّي اليوم"})}</h3><p>${T("today.d",{area:true,ph:"تفاصيل التحدّي (اختياري)"})}</p><p class="note">اتركه فارغاً ليظهر تحدٍّ تلقائي من «نقطة تحوّل»</p>`:`<h3>${esc(ch[0])}</h3>${ch[1]?`<p>${esc(ch[1])}</p>`:""}`}</div>
       <div class="dcard" style="--k:var(--plum)"><span class="k">سؤال اليوم لدائرة الحديث</span><h3>${esc(q)}</h3></div>
       <div class="dcard" style="--k:var(--teal)"><span class="k">مهارة نتدرّب عليها</span><h3>${esc(sk[0])}</h3><p>${esc(sk[1])}</p></div>
       <div class="dcard" style="--k:var(--mustard)"><span class="k">كلمة اليوم</span><h3>${esc(w[0])}</h3><p>${esc(w[1])}</p></div>
@@ -646,14 +648,14 @@ function vPoints(){
   const sum = rk.reduce((s,m)=>s+total(m),0), due = rk.filter(m=>giftState(m)==="due").length;
   let rank = 0, prev = null;
   const cards = rk.map((m,i)=>{ const t = total(m); if (t!==prev){ rank=i+1; prev=t; }
-    const gs = giftState(m), into = t % GOAL;
-    const pct = gs==="none" ? t/GOAL : (into/GOAL);
+    const gs = giftState(m);
+    const pct = max>0 ? t/max : 0;
     return `<div class="pcard ${rank<=3&&t>0?"t"+rank:""}">
       <span class="rank num">#${AR(rank)}</span>
-      <div class="ringav">${ring(gs==="none"?pct:(into===0?1:pct))}${av(m)}${gs!=="none"?`<div class="gift ${gs}" title="${gs==="due"?"يستحق هدية":"استلم هديته"}">${ICON.gift}</div>`:""}</div>
+      <div class="ringav">${ring(pct)}${av(m)}${gs!=="none"?`<div class="gift ${gs}" title="${gs==="due"?"يستحق هدية":"استلم هديته"}">${ICON.gift}</div>`:""}</div>
       <div class="nm">${esc(m.name)}</div>
       <div class="pts num">${AR(t)}<small>نقطة</small></div>
-      <span class="status ${gs==="due"?"due":""}">${gs==="due"?"يستحق هدية 🎁":`باقي ${AR(GOAL - into)} للهدية`}</span>
+      ${gs==="due"?`<span class="status due">يستحق هدية 🎁</span>`:gs==="done"?`<span class="status">استلم ${AR(giftsGiven(m))} ${giftsGiven(m)===1?"هدية":"هدايا"}</span>`:""}
       <div class="bars" aria-hidden="true">${CATS.map(c=>{const v=Number(catsOf(m)[c.k])||0;return v?`<i style="width:${100*v/Math.max(1,t)}%;background:var(${c.c})" title="${c.label}: ${AR(v)}"></i>`:""}).join("")}</div>
       <div class="badges">${badgesOf(m,max).map(b=>{const d=BADGE_DEFS.find(x=>x.id===b);return `<span title="${d.t} — ${d.d}" role="img" aria-label="${d.t}">${ICON[b]}</span>`}).join("")}</div>
     </div>`; }).join("");
@@ -664,9 +666,9 @@ function vPoints(){
       <div class="mbody">
         <div class="mtop"><input type="text" data-bind="members.${m.id}.name" value="${esc(m.name)}" id="f-name-${m.id}" style="max-width:240px"><span class="pts num" style="font-size:1.4rem">${AR(total(m))}<small>نقطة</small></span></div>
         <div class="cats">${CATS.map(c=>`<div class="cat" style="--cc:var(${c.c})"><span class="lbl">${c.label}</span><span class="val num">${AR(catsOf(m)[c.k]||0)}</span><div class="step"><button type="button" data-act="pt" data-m="${m.id}" data-k="${c.k}" data-n="-1" aria-label="ناقص واحد">−١</button><button type="button" class="plus" data-act="pt" data-m="${m.id}" data-k="${c.k}" data-n="1">+١</button><button type="button" class="plus" data-act="pt" data-m="${m.id}" data-k="${c.k}" data-n="5">+٥</button></div></div>`).join("")}</div>
-        <div class="row" style="align-items:center">${giftsEarned(m)?`<span class="note">الهدايا: استحق ${AR(giftsEarned(m))} واستلم ${AR(giftsGiven(m))}</span><button class="btn sm gold" type="button" data-act="gift" data-m="${m.id}" ${giftState(m)!=="due"?"disabled":""}>تم تسليم هدية</button>`:`<span class="note">لم يصل إلى ٤٠ نقطة بعد</span>`}<button class="btn sm del" type="button" data-act="delMember" data-m="${m.id}">حذف المشترك</button></div>
+        <div class="row" style="align-items:center">${m.giftDue?`<span class="status due">يستحق هدية 🎁</span><button class="btn sm gold" type="button" data-act="gift" data-m="${m.id}">أخذ الهدية ✓</button><button class="btn sm ghost" type="button" data-act="giftOff" data-m="${m.id}">إلغاء الاستحقاق</button>`:`<button class="btn sm gold" type="button" data-act="giftOn" data-m="${m.id}">🎁 يستحق هدية</button>`}${giftsGiven(m)?`<span class="note">استلم ${AR(giftsGiven(m))} ${giftsGiven(m)===1?"هدية":"هدايا"}</span>`:""}<button class="btn sm del" type="button" data-act="delMember" data-m="${m.id}">حذف المشترك</button></div>
       </div></div>`).join("")}</div>` : "";
-  return `${secH("لوحة النقاط","كل ٤٠ نقطة = هدية · تتحدّث مباشرة بعد كل لقاء")}
+  return `${secH("لوحة النقاط","تتحدّث مباشرة بعد كل لقاء · الهدايا يحددها المشرف لمن يستحق")}
   <div class="summary"><span><b class="num">${AR(rk.length)}</b> مشترك</span><span><b class="num">${AR(sum)}</b> نقطة للمجموعة</span><span><b class="num">${AR(due)}</b> يستحقون هدية</span></div>
   <div class="legend">${CATS.map(c=>`<span><i style="background:var(${c.c})"></i>${c.label}</span>`).join("")}${BADGE_DEFS.map(b=>`<span title="${b.d}">${ICON[b.id]}${b.t}</span>`).join("")}</div>
   ${editing ? manage : `<div class="pgrid">${cards}</div>`}`;
@@ -674,19 +676,18 @@ function vPoints(){
 
 /* ----- KHAWATER ----- */
 let kd = null;
-function newKd(){ return {m: members()[0]?.id || "", title:"", date: today(), scores: Array(10).fill(1)}; }
+function newKd(){ return {m: members()[0]?.id || "", title:"", date: today(), score:""}; }
 function vKhawater(){
   const kr = kRanking();
   const none = members().filter(m=>!kr.some(r=>r.m.id===m.id));
   const pod = [kr[1],kr[0],kr[2]];
-  const podium = kr.length ? `<div class="podium">${pod.map((r,i)=>{ const p=[2,1,3][i]; return r?`<div class="pod p${p}">${av(r.m)}<div class="nm">${esc(r.m.name)}</div><div class="blk"><b class="num">${AR(r.avg)}</b><small>المركز ${AR(p)}</small></div></div>`:`<div class="pod p${p}"></div>`; }).join("")}</div>` : `<div class="empty">لم تُقيَّم أي خاطرة بعد. تُضاف الخواطر من وضع المشرف بنفس بنود «ورقة تقييم الإلقاء».</div>`;
+  const podium = kr.length ? `<div class="podium">${pod.map((r,i)=>{ const p=[2,1,3][i]; return r?`<div class="pod p${p}">${av(r.m)}<div class="nm">${esc(r.m.name)}</div><div class="blk"><b class="num">${AR(r.avg)}</b><small>المركز ${AR(p)}</small></div></div>`:`<div class="pod p${p}"></div>`; }).join("")}</div>` : `<div class="empty">لم تُقيَّم أي خاطرة بعد.</div>`;
   if (editing && !kd) kd = newKd();
   const form = editing ? `<div class="panel kform"><h3 style="margin-bottom:10px">تقييم خاطرة جديدة</h3>
     <div class="row"><div class="field"><label for="kd-m">المشترك</label><select id="kd-m" data-kd="m">${members().map(m=>`<option value="${m.id}" ${kd.m===m.id?"selected":""}>${esc(m.name)}</option>`).join("")}</select></div>
     <div class="field"><label for="kd-title">عنوان الخاطرة</label><input type="text" id="kd-title" data-kd="title" value="${esc(kd.title)}"></div>
     <div class="field"><label for="kd-date">التاريخ</label><input type="date" id="kd-date" data-kd="date" value="${esc(kd.date)}"></div></div>
-    <div style="margin-top:8px">${CRIT.map((c,i)=>`<div class="crit"><span>${AR(i+1)}. ${c[0]} ${c[1]?`<small>(${c[1]})</small>`:""}</span><div class="seg">${[0,.25,.5,.75,1].map(v=>`<button type="button" data-act="kscore" data-i="${i}" data-v="${v}" aria-pressed="${kd.scores[i]===v}">${AR(v)}</button>`).join("")}</div></div>`).join("")}</div>
-    <div class="row" style="margin-top:12px;align-items:center"><b style="font-family:var(--f-display);font-size:1.2rem">المجموع: <span class="num">${AR(kd.scores.reduce((a,b)=>a+b,0))}</span> / ١٠</b><button class="btn" type="button" data-act="addK">إضافة الخاطرة</button></div></div>
+    <div class="row" style="margin-top:10px"><div class="field" style="flex:0 1 180px"><label for="kd-score">الدرجة من ١٠</label><input type="text" inputmode="decimal" id="kd-score" data-kd="score" value="${esc(kd.score)}" placeholder="مثال: 7.45" dir="ltr"></div><button class="btn" type="button" data-act="addK">إضافة الخاطرة</button></div></div>
     <div class="panel"><h3 style="margin-bottom:10px">الخواطر المسجّلة</h3><div class="klist">${(S.khawater||[]).slice().reverse().map(k=>{const i=S.khawater.indexOf(k);const m=mById(k.m);return `<div class="kitem"><span><b>${esc(m?m.name:"—")}</b> · ${esc(k.title||"بدون عنوان")} · ${fmtDate(k.date)}</span><span class="num"><b>${AR(kScore(k))}</b> / ١٠ ${delBtn("khawater",i)}</span></div>`}).join("") || `<span class="note">لا شيء بعد</span>`}</div></div>` : "";
   return `${secH("ترتيب الخواطر","خواطر من الخاطر · الترتيب حسب متوسط الدرجة من ١٠، ثم عدد الخواطر")}
   ${podium}
@@ -694,7 +695,9 @@ function vKhawater(){
     ${kr.map((r,i)=>`<tr><td class="num">${AR(i+1)}</td><td><span class="who">${av(r.m)}${esc(r.m.name)}</span></td><td class="num"><b>${AR(r.avg)}</b></td><td style="width:30%"><div class="meter"><i style="width:${r.avg*10}%"></i></div></td><td class="num">${AR(r.best)}</td><td class="num">${AR(r.n)}</td></tr>`).join("")}
     ${none.map(m=>`<tr><td>—</td><td><span class="who">${av(m)}${esc(m.name)}</span></td><td colspan="4" class="muted">لم يُلقِ خاطرة بعد</td></tr>`).join("")}
   </tbody></table></div>`:""}
-  ${form}`;
+  ${form}
+  <div class="panel"><h3 style="margin-bottom:6px">كيف تُقيَّم خاطرتك؟</h3><p class="note" style="margin-bottom:10px">عشرة بنود، لكل بند درجة واحدة، والمجموع من ١٠. استعد لها قبل أن تُلقي.</p>
+    <ol class="tips">${CRIT.map(c=>`<li><span><b>${c[0]}</b>${c[1]?` <span class="muted">(${c[1]})</span>`:""}</span></li>`).join("")}</ol></div>`;
 }
 
 /* ----- GOALS ----- */
@@ -825,11 +828,12 @@ document.addEventListener("click", e=>{
     case "addNews": (S.site.news ||= []).unshift({date:today(),t:""}); break;
     case "addProg": S.site.programs.push({name:"برنامج",d:""}); break;
     case "pt": { const m=S.members[b.dataset.m]; m.cats ||= {}; m.cats[b.dataset.k] = Math.max(0,(Number(m.cats[b.dataset.k])||0)+Number(b.dataset.n)); break; }
-    case "gift": { const m=S.members[b.dataset.m]; m.giftsGiven = (Number(m.giftsGiven)||0)+1; toast("سُجّل تسليم الهدية"); break; }
+    case "gift": { const m=S.members[b.dataset.m]; m.giftsGiven = (Number(m.giftsGiven)||0)+1; m.giftDue = false; toast("سُجّل أخذ الهدية ✓"); break; }
+    case "giftOn": { S.members[b.dataset.m].giftDue = true; toast("سيظهر أنه يستحق هدية 🎁"); break; }
+    case "giftOff": { S.members[b.dataset.m].giftDue = false; break; }
     case "addMember": { const n=val("newMember"); if(!n) return toast("اكتب اسم المشترك"); const ord=Math.max(0,...Object.values(S.members).map(m=>m.order||0))+1; S.members[uid("m")] = {name:n,order:ord,cats:{},giftsGiven:0,photo:""}; break; }
     case "delMember": { if (b.dataset.sure!=="1"){ b.dataset.sure="1"; b.textContent="اضغط مرة ثانية للتأكيد"; return; } const id=b.dataset.m; delete S.members[id]; S.committees.forEach(c=>c.members=(c.members||[]).filter(x=>x!==id)); break; }
-    case "kscore": kd.scores[+b.dataset.i] = Number(b.dataset.v); render(); return;
-    case "addK": { if(!kd.m) return toast("اختر المشترك"); (S.khawater ||= []).push({id:uid("k"), m:kd.m, title:kd.title.trim(), date:kd.date, scores:kd.scores.slice()}); toast("أُضيفت الخاطرة"); kd = newKd(); break; }
+    case "addK": { if(!kd.m) return toast("اختر المشترك"); const sc = parseScore(kd.score); if (sc===null || sc<0 || sc>10) return toast("اكتب درجة بين 0 و 10، مثال: 7.45"); (S.khawater ||= []).push({id:uid("k"), m:kd.m, title:kd.title.trim(), date:kd.date, score:sc}); toast("أُضيفت الخاطرة"); kd = newKd(); break; }
     case "addGoal": { const t=val("newGoal"); if(!t) return toast("اكتب الهدف"); (S.goals ||= []).push({id:uid("g"), t, d:val("newGoalD")}); break; }
     case "prog": { S.progress ||= {}; (S.progress[b.dataset.m] ||= {})[b.dataset.g] = Number(b.dataset.v); break; }
     case "task": { const t=S.committees[+b.dataset.c].tasks[+b.dataset.t]; t.done=!t.done; break; }
