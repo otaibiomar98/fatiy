@@ -570,9 +570,18 @@ function vHome(){
   const collage = ms.filter(m=>safeImg(m.photo)).slice(0,14).map(m=>`<div style="background-image:url('${safeImg(m.photo)}')"></div>`).join("");
   const rk = ranked(); const topP = rk[0] && total(rk[0])>0 ? rk[0] : null;
   const kr = kRanking(); const topK = kr[0] || null;
-  if (editing && !S.today) S.today = {t:"", d:""};
-  const own = S.today && S.today.t;
-  const ch = own ? [S.today.t, S.today.d||""] : pickDaily(DAILY.challenge), q = pickDaily(DAILY.question, 3), sk = pickDaily(DAILY.skill, 1), w = pickDaily(DAILY.word, 2);
+  /* زاد اليوم: each card is written by the supervisor; an empty card falls back to the automatic rotation */
+  const DCARDS = [
+    {key:"today",      k:"تحدّي اليوم",              c:"--rust",    ph:"اكتب تحدّي اليوم",   auto:()=>pickDaily(DAILY.challenge)},
+    {key:"todayQ",     k:"سؤال اليوم لدائرة الحديث", c:"--plum",    ph:"اكتب سؤال اليوم",    auto:()=>[pickDaily(DAILY.question, 3), ""]},
+    {key:"todaySkill", k:"مهارة نتدرّب عليها",       c:"--teal",    ph:"اكتب المهارة",       auto:()=>pickDaily(DAILY.skill, 1)},
+    {key:"todayWord",  k:"كلمة اليوم",               c:"--mustard", ph:"آية أو حديث أو حكمة", auto:()=>pickDaily(DAILY.word, 2)}
+  ];
+  if (editing) DCARDS.forEach(c=>{ if (!S[c.key]) S[c.key] = {t:"", d:""}; });
+  const dcard = c => { const o = S[c.key]; const tt = o ? String(o.t||"").trim() : ""; const v = tt ? [tt, String(o.d||"").trim()] : c.auto();
+    return `<div class="dcard" style="--k:var(${c.c})"><span class="k">${c.k}</span>${editing
+      ? `<h3>${T(c.key+".t",{ph:c.ph})}</h3><p>${T(c.key+".d",{area:true,ph:"تفاصيل أو مصدر (اختياري)"})}</p><p class="note">فارغ = يظهر محتوى تلقائي</p>`
+      : `<h3>${esc(v[0])}</h3>${v[1]?`<p>${esc(v[1])}</p>`:""}`}</div>`; };
   return `
   <div class="hero">
     <div class="bg">${hp?`<img src="${hp}" alt="صورة شباب المجموعة">`:`<div class="collage">${collage}</div>`}</div>
@@ -599,10 +608,7 @@ function vHome(){
   <div>
     ${secH("زاد اليوم", "زاد يتجدد · " + new Date().toLocaleDateString("ar-EG",{weekday:"long",day:"numeric",month:"long"}))}
     <div class="daily" style="margin-top:12px">
-      <div class="dcard" style="--k:var(--rust)"><span class="k">تحدّي اليوم</span>${editing?`<h3>${T("today.t",{ph:"اكتب تحدّي اليوم"})}</h3><p>${T("today.d",{area:true,ph:"تفاصيل التحدّي (اختياري)"})}</p><p class="note">اتركه فارغاً ليظهر تحدٍّ تلقائي من «نقطة تحوّل»</p>`:`<h3>${esc(ch[0])}</h3>${ch[1]?`<p>${esc(ch[1])}</p>`:""}`}</div>
-      <div class="dcard" style="--k:var(--plum)"><span class="k">سؤال اليوم لدائرة الحديث</span><h3>${esc(q)}</h3></div>
-      <div class="dcard" style="--k:var(--teal)"><span class="k">مهارة نتدرّب عليها</span><h3>${esc(sk[0])}</h3><p>${esc(sk[1])}</p></div>
-      <div class="dcard" style="--k:var(--mustard)"><span class="k">كلمة اليوم</span><h3>${esc(w[0])}</h3><p>${esc(w[1])}</p></div>
+      ${DCARDS.map(dcard).join("")}
     </div>
   </div>
 
